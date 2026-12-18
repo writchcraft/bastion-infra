@@ -6,6 +6,29 @@ I built Bastion so I could start with a fresh Ubuntu server and repeat the same 
 
 The part I cared about most was keeping access to the server while changing how people sign in. **If I change the SSH port before the firewall allows it, I can lock myself out.**
 
+## Can I get the database back?
+
+I wanted to check whether I could actually use a backup. I wrote a [Python recovery test](scripts/recovery.py) that starts a temporary PostgreSQL server, restores a backup into a new database and compares the restored row counts with the numbers I expected. It shuts the server down and removes the temporary data after the test.
+
+![PostgreSQL recovery report showing matching counts for 100 accounts, 2,500 orders and 7,500 items](docs/screenshots/recovery.png)
+
+I ran this example with PostgreSQL 16.4 and three linked tables of sample data. I also [tested a damaged archive and incorrect counts](scripts/test_recovery.py) to make sure a failed check stops the run.
+
+### Try a recovery drill
+
+Use Python 3.10+ and a non-root account with PostgreSQL server and client tools on your PATH. On Ubuntu you can run `export PATH="$(pg_config --bindir):$PATH"` after installing PostgreSQL. Run these commands from the repository root.
+
+```bash
+make restore-test
+make recovery-report
+```
+
+The default run creates a sample backup with `pg_dump`. Open `reports/recovery.html` in a browser or use `reports/recovery.json` in automation. The same drill runs in GitHub Actions. On Windows, use `python scripts/recovery.py` directly.
+
+For a trusted custom-format dump from the [nightly backup job](ansible/roles/postgres/templates/bastion-pg-backup.sh.j2), create a JSON file of expected counts from the same snapshot, such as `{"public.orders":2500}`. Use lowercase schema and table names. Run `make restore-test ARCHIVE=/path/to/orders.dump MANIFEST=/path/to/counts.json` on an isolated test machine. Only restore trusted dumps because they can execute SQL. Keep reports private if they contain operational table names.
+
+This checks the archive and counts for the listed tables. It skips ownership and permissions, and doesn't compare every value, recover cluster roles or test off-site storage.
+
 ## How I handled remote access
 
 SSH is how I sign in to a server remotely. I used **Ansible** to turn the setup steps into a playbook, a list of instructions written in YAML. The order of those instructions matters.

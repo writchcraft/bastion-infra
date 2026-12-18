@@ -48,3 +48,10 @@ idempotency: ## Rerun the deployment and fail if anything changes
 	cd ansible && ../scripts/idempotency-check.sh -i $(INVENTORY) $(VAULT_ARGS) playbooks/server.yml $(ARGS)
 
 demo: deploy verify idempotency ## Deploy, verify, then prove idempotency
+
+.PHONY: restore-test recovery-report
+restore-test: ## Rehearse a sample dump, or set ARCHIVE and MANIFEST
+	python3 scripts/recovery.py $(if $(or $(ARCHIVE),$(MANIFEST)),--archive "$(ARCHIVE)" --manifest "$(MANIFEST)")
+
+recovery-report: ## Print the last recovery report
+	python3 -m json.tool reports/recovery.json
