@@ -55,3 +55,10 @@ restore-test: ## Rehearse a sample dump, or set ARCHIVE and MANIFEST
 
 recovery-report: ## Print the last recovery report
 	python3 -m json.tool reports/recovery.json
+
+.PHONY: drift-baseline drift
+drift-baseline: ## Save a first approved snapshot, refusing to overwrite an existing one
+	$(PLAYBOOK) playbooks/drift.yml $(ARGS) -e drift_action=baseline
+
+drift: ## Fail when managed file contents, permissions or ownership differ
+	$(PLAYBOOK) playbooks/drift.yml $(ARGS) -e drift_action=check

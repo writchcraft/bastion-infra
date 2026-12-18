@@ -37,6 +37,7 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           make restore-test
           python3 scripts/test_recovery.py
+          python3 scripts/test_drift.py
 
       - name: yamllint
         run: yamllint .
@@ -112,6 +113,11 @@ jobs:
         working-directory: ansible
         run: ansible-playbook -i inventories/ci playbooks/verify.yml
 
+      - name: Capture and compare a disposable CI baseline
+        run: |
+          make drift-baseline ENV=ci
+          make drift ENV=ci
+
       - name: Deploy again and require zero changes
         working-directory: ansible
         run: ../scripts/idempotency-check.sh -i inventories/ci playbooks/server.yml
@@ -128,7 +134,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: verify-report
-          path: reports/
+          path: reports/verify-*.md
           if-no-files-found: warn
 
       - name: Collect diagnostics
