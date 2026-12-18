@@ -1,35 +1,84 @@
-# bastion-infra
+# Bastion Infra | Setting up an Ubuntu server with Ansible
 
 [![CI](https://github.com/writchcraft/bastion-infra/actions/workflows/ci.yml/badge.svg)](https://github.com/writchcraft/bastion-infra/actions/workflows/ci.yml)
 
-Infrastructure automation for reproducibly turning a fresh Linux VM into a
-configured, secured and monitored server.
+I built Bastion so I could start with a fresh Ubuntu server and repeat the same setup without working through a checklist by hand. It creates admin accounts, controls who can connect, installs security updates and can set up a database and monitoring.
 
-```text
-FRESH VM  →  ANSIBLE  →  CONFIGURED SERVER  →  VERIFIED  →  RUN AGAIN: changed=0
-```
+The part I cared about most was keeping access to the server while changing how people sign in. **If I change the SSH port before the firewall allows it, I can lock myself out.**
 
-## Goal
+## How I handled remote access
 
-Configuring one server by hand is easy. Doing it so the result is
-**repeatable, documented, testable and predictable** is the actual job.
-bastion-infra describes a hardened Ubuntu server as code: point it at a fresh
-VM, run it, and the server ends up in a known state. Run it again and nothing
-changes. Run the verification and the server proves it.
+SSH is how I sign in to a server remotely. I used **Ansible** to turn the setup steps into a playbook, a list of instructions written in YAML. The order of those instructions matters.
+
+1. [Create the admin account](ansible/playbooks/bootstrap.yml) and check that its key works and it can run admin commands.
+2. [Update the firewall](ansible/roles/firewall) to allow the new port while keeping the old one available during the change.
+3. [Apply the SSH settings](ansible/roles/ssh) and try a fresh login from the machine running Ansible. If the change goes unconfirmed, a timer rolls it back after five minutes.
+
+![Annotated excerpt from server.yml showing the firewall before SSH and Docker before monitoring](docs/screenshots/playbook.png)
+
+*Walkthrough of the [Ansible playbook](ansible/playbooks/server.yml). Each role groups the tasks for one part of the server.*
+
+## How I know the setup worked
+
+I wrote a [verification playbook](ansible/playbooks/verify.yml) to check the running server. For example, it looks for ports that are accessible from outside when they should be private. It saves the results in a Markdown report.
+
+I also used **GitHub Actions** to run the setup twice on the same Ubuntu machine. The [recorded CI run](https://github.com/writchcraft/bastion-infra/actions/runs/40867840327) passed and the second run reported **`changed=0`**. Ansible found nothing left to change. That's what *idempotent* means here.
+
+The GitHub runner already includes Docker and PostgreSQL. The [Multipass walkthrough](docs/demo.md) explains how to repeat the test on a fresh virtual machine. I haven't included results from that separate test.
 
 ## What Bastion configures
 
-| Area | What you get |
+| Tool | How I used it |
 |---|---|
-| **System baseline** | Hostname, timezone, locale, package baseline and upgrades, NTP, size-capped persistent journal; pending reboots reported, never forced |
-| **Users** | Named admins from the inventory, SSH keys managed exclusively, per-user sudo rules validated with `visudo`, default `ubuntu` account locked |
-| **SSH** | Key-only, no root, `AllowGroups` allow-list, verbose audit logging, applied with validation, a live login check and **automatic rollback** |
-| **Firewall** | UFW deny-by-default, rate-limited SSH, service ports opened only when a service is exposed, every rule labelled |
-| **Security** | Unattended security upgrades, fail2ban on the journal, a short documented sysctl set |
-| **Docker** | Engine and Compose plugin from Docker's signed repo, validated `daemon.json`, log rotation, no TCP socket |
-| **PostgreSQL** | PGDG packages, SCRAM auth, TLS-only remote access per database, validated config with restart only when required, nightly `pg_dump` timer |
-| **Monitoring** | node_exporter, Prometheus and Grafana with a provisioned host dashboard and alert rules, without bypassing the firewall |
-| **Verification** | 28 evidence-based checks (29 when default accounts are configured to be locked) and a Markdown report: services, effective config, open ports, endpoints, credentials |
+| Ubuntu, UFW and Fail2ban | Set up users, block incoming traffic by default and limit repeated login attempts. |
+| Ansible Vault | Encrypt passwords in the project configuration. |
+| Docker Compose | Run the monitoring tools together and control which addresses they listen on. |
+| PostgreSQL | Set up databases and user access, require encrypted remote connections and schedule nightly backups. |
+| Node Exporter, Prometheus and Grafana | Collect server measurements, store them over time and display them on a [dashboard](ansible/roles/monitoring/files/dashboards/bastion-host.json). |
+
+## Supported platforms
+
+- **Target:** Ubuntu Server 24.04 LTS (amd64, arm64). Preflight refuses anything else.
+- **Control machine:** Linux, macOS or WSL2 with Python 3.10+, ansible-core 2.17–2.18.
+
+## Quick start
+
+```bash
+git clone https://github.com/writchcraft/bastion-infra.git
+cd bastion-infra
+python3 -m venv .venv && . .venv/bin/activate
+make deps
+```
+
+Create a VM (or set `ansible_host` for your own in
+`ansible/inventories/development/host_vars/bastion-dev.yml`):
+
+```bash
+scripts/dev-vm.sh up
+```
+
+Review `ansible/inventories/development/group_vars/all/main.yml`, then
+generate secrets:
+
+```bash
+scripts/init-vault.sh development
+export ANSIBLE_VAULT_PASSWORD_FILE=~/.config/bastion/development.vault-pass
+```
+
+Run these steps on a test server. The playbooks change accounts, SSH access and firewall settings.
+
+```bash
+make bootstrap     # once: creates the admin user as "ubuntu"
+make deploy        # ansible-playbook playbooks/server.yml
+make verify        # ansible-playbook playbooks/verify.yml
+make idempotency   # second run must report changed=0
+```
+
+Every `make` target is a thin wrapper that prints the `ansible-playbook`
+command it runs. `make help` lists them.
+
+<details>
+<summary>Architecture, ports and deployment steps</summary>
 
 ## Architecture
 
@@ -82,41 +131,10 @@ More in [docs/architecture.md](docs/architecture.md).
 6. **Run verification**: `verify.yml` writes `reports/verify-<host>.md`.
 7. **Rerun to confirm idempotency**: `scripts/idempotency-check.sh` fails if anything reports `changed`.
 
-## Quick start
+</details>
 
-```bash
-git clone https://github.com/writchcraft/bastion-infra.git
-cd bastion-infra
-python3 -m venv .venv && . .venv/bin/activate
-make deps
-```
-
-Create a VM (or set `ansible_host` for your own in
-`ansible/inventories/development/host_vars/bastion-dev.yml`):
-
-```bash
-scripts/dev-vm.sh up
-```
-
-Review `ansible/inventories/development/group_vars/all/main.yml`, then
-generate secrets:
-
-```bash
-scripts/init-vault.sh development
-export ANSIBLE_VAULT_PASSWORD_FILE=~/.config/bastion/development.vault-pass
-```
-
-Deploy, verify, and prove idempotency:
-
-```bash
-make bootstrap     # once: creates the admin user as "ubuntu"
-make deploy        # ansible-playbook playbooks/server.yml
-make verify        # ansible-playbook playbooks/verify.yml
-make idempotency   # second run must report changed=0
-```
-
-Every `make` target is a thin wrapper that prints the `ansible-playbook`
-command it runs. `make help` lists them.
+<details>
+<summary>Role reference, security settings and automated tests</summary>
 
 ## Roles
 
@@ -136,10 +154,10 @@ command it runs. `make help` lists them.
 The decisions that matter most (all explained in [docs/security.md](docs/security.md)):
 
 - **Replacement access before removal.** Password and root logins are disabled only after a new key-based admin session has succeeded.
-- **SSH changes can't strand you.** Each change is validated twice, applied, then confirmed by a fresh login from the control machine. A `systemd-run` timer rolls back unconfirmed changes after 5 minutes.
+- **SSH rollback.** Each change is validated twice, applied, then confirmed by a fresh login from the control machine. A `systemd-run` timer rolls back unconfirmed changes after 5 minutes.
 - **Docker can't silently bypass the firewall.** Published container ports skip UFW, so Bastion's containers use host networking with explicit bind addresses. `verify.yml` fails on any unexpected public listener.
 - **No copy-pasted hardening.** OpenSSH's maintained crypto defaults are kept. Only sysctl values that differ from Ubuntu's defaults are set. Every setting has a reason in the docs.
-- **Secrets stay secret.** Ansible Vault, placeholders rejected at runtime, `no_log` on sensitive tasks, passwords passed on stdin.
+- **Handling secrets.** Ansible Vault, placeholders rejected at runtime, `no_log` on sensitive tasks, passwords passed on stdin.
 - **Least exposure by default.** Only SSH is public. PostgreSQL and Grafana open ports only when you list who may connect.
 
 ## Testing
@@ -153,45 +171,11 @@ The decisions that matter most (all explained in [docs/security.md](docs/securit
 | Does it work? | `verify.yml` (28 checks in the CI and development inventories; report shown on the run page and uploaded as an artifact) |
 | Idempotency | second `server.yml` run in CI must report `changed=0`; the gate script has its own test (`scripts/test-idempotency-check.sh`) |
 
-The CI target is a freshly created, throw-away GitHub runner VM, but it is
-not a pristine image: it ships with Docker, PostgreSQL and other tools
-preinstalled. The truly fresh path is the Multipass workflow in
-[docs/demo.md](docs/demo.md). Why a VM and not containers, and what is not
-covered: [docs/testing.md](docs/testing.md).
-
-## Evidence
-
-Two different things prove the claim, and they are not the same test:
-
-| | GitHub Actions | Multipass VM |
-|---|---|---|
-| What it is | Automated run on a throw-away `ubuntu-24.04` runner (not a pristine image: Docker and PostgreSQL are preinstalled) | A genuinely fresh Ubuntu 24.04 VM created by `scripts/dev-vm.sh` |
-| When | Every push to `main` and every pull request | Manually, on demand ([docs/demo.md](docs/demo.md)) |
-
-**Automated (GitHub Actions).** The [workflow history](https://github.com/writchcraft/bastion-infra/actions/workflows/ci.yml)
-shows the full lifecycle on every push. Each run:
-
-- lints (`yamllint`, `ansible-lint`, syntax checks, `shellcheck`) and tests the idempotency gate itself;
-- bootstraps an administrator, deploys over real SSH, and runs `verify.yml`;
-- prints the verification report (one row per check) on the run's summary page and uploads it as the `verify-report` artifact;
-- reruns `server.yml` through `idempotency-check.sh`, which exits non-zero and lists the offending tasks if anything reports `changed` or if no play recap is produced; the recap is shown on the run's summary page.
-
 The CI inventory sets `common_upgrade_packages: false`, so a package that
 Ubuntu publishes between the two deployments cannot cause a false
 idempotency failure. The default (`true`) is unchanged for real deployments.
 
-Run that proves it: [CI run #10, commit 0f85dc6](https://github.com/writchcraft/bastion-infra/actions/runs/40867840327)
-(all steps green). The run summary page holds the report and the second-run
-recap (`changed=0`).
-
-**Manual (fresh Multipass VM).** Follow [docs/demo.md](docs/demo.md). Paste your
-own captured output below when you have it.
-
-<!-- EVIDENCE-TO-PASTE: output of `make verify` ("N/N checks passed") and
-     `make idempotency` (play recap with changed=0) from a fresh Multipass VM.
-     Replace this comment with a fenced text block. Do not edit the output. -->
-
-Terminal captures and a Grafana screenshot are not part of the repository.
+</details>
 
 ## Project structure
 
@@ -222,11 +206,6 @@ bastion-infra/
 ├── requirements.yml              Ansible collections
 └── requirements-dev.txt          control-node tooling
 ```
-
-## Supported platforms
-
-- **Target:** Ubuntu Server 24.04 LTS (amd64, arm64). Preflight refuses anything else.
-- **Control machine:** Linux, macOS or WSL2 with Python 3.10+, ansible-core 2.17–2.18.
 
 ## Limitations
 
