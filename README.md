@@ -6,6 +6,17 @@ I built Bastion so I could start with a fresh Ubuntu server and repeat the same 
 
 The part I cared about most was keeping access to the server while changing how people sign in. **If I change the SSH port before the firewall allows it, I can lock myself out.**
 
+[Release v1.1.0](https://github.com/writchcraft/bastion-infra/releases/tag/v1.1.0) · [Quick start](#quick-start) · [Deployment checks](#how-i-know-the-setup-worked)
+
+## How I check a server after deployment
+
+| Question | Command | What I look for |
+|---|---|---|
+| Are the services working? | `make verify` | The expected ports, settings and service responses in the verification report. |
+| Has anyone edited a managed file? | `make drift` | Differences from the baseline I approved for this host. |
+| Can I restore the data? | `make restore-test` | Matching table counts in a disposable database. The default run uses sample data. |
+| Will another deployment change anything? | `make idempotency` | A second deployment that reports `changed=0`. This command runs the playbook again and can apply changes. |
+
 ## What changed since the last deployment?
 
 I added a read-only check for configuration changes. If someone edits a file by hand or loosens its permissions, I want to see exactly which settings need attention before I decide whether to redeploy.
@@ -59,7 +70,7 @@ SSH is how I sign in to a server remotely. I used **Ansible** to turn the setup 
 
 I wrote a [verification playbook](ansible/playbooks/verify.yml) to check the running server. For example, it looks for ports that are accessible from outside when they should be private. It saves the results in a Markdown report.
 
-I also used **GitHub Actions** to run the setup twice on the same Ubuntu machine. The [recorded CI run](https://github.com/writchcraft/bastion-infra/actions/runs/40867840327) passed and the second run reported **`changed=0`**. Ansible found nothing left to change. That's what *idempotent* means here.
+I also used **GitHub Actions** to run the setup twice on the same Ubuntu machine. The [recorded CI run](https://github.com/writchcraft/bastion-infra/actions/runs/50320625097) passed and the second run reported **`changed=0`**. Ansible found nothing left to change. That's what *idempotent* means here.
 
 The GitHub runner already includes Docker and PostgreSQL. The [Multipass walkthrough](docs/demo.md) explains how to repeat the test on a fresh virtual machine. I haven't included results from that separate test.
 
@@ -138,13 +149,14 @@ flowchart TB
     SRV -- "verify.yml" --> REPORT["reports/verify-host.md"]
 ```
 
-Three playbooks, each with one job:
+I split deployment and verification across four playbooks.
 
 | Playbook | Connects as | Purpose |
 |---|---|---|
 | `bootstrap.yml` | image user (`ubuntu`) | Create admins, then **prove** key login and sudo work before anything is locked down |
 | `server.yml` | admin | Apply all roles; idempotent |
 | `verify.yml` | admin | Read-only checks, report, fail on critical problems |
+| `drift.yml` | admin | Read file metadata and compare it on the control machine |
 
 What ends up running, and what is reachable:
 
@@ -234,6 +246,8 @@ bastion-infra/
 │   └── roles/                    common, users, firewall, ssh, security, docker, postgres, monitoring
 ├── docs/                         architecture, security, configuration, secrets, testing, troubleshooting, demo
 ├── scripts/
+│   ├── drift.py                  compare file metadata with the approved baseline
+│   ├── recovery.py               restore a dump and check row counts
 │   ├── dev-vm.sh                 create/destroy a local Ubuntu VM
 │   ├── init-vault.sh             generate an encrypted vault with random secrets
 │   └── idempotency-check.sh      fail if a rerun changes anything
