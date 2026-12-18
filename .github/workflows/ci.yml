@@ -32,6 +32,12 @@ jobs:
           pip install -r requirements-dev.txt
           ansible-galaxy collection install -r requirements.yml
 
+      - name: Rehearse PostgreSQL recovery and test failures
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          make restore-test
+          python3 scripts/test_recovery.py
+
       - name: yamllint
         run: yamllint .
 
