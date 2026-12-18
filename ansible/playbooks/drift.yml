@@ -1,0 +1,45 @@
+---
+- name: Compare managed configuration with an approved snapshot
+  hosts: bastion_servers
+  become: true
+  gather_facts: false
+  vars:
+    drift_paths:
+      - "{{ ssh_drop_in_path | default('/etc/ssh/sshd_config.d/00-bastion.conf') }}"
+      - /etc/systemd/journald.conf.d/50-bastion.conf
+      - /etc/apt/apt.conf.d/52bastion-unattended-upgrades
+      - /etc/fail2ban/jail.d/bastion.local
+      - /etc/docker/daemon.json
+
+  tasks:
+    - name: Read metadata and SHA-256 without following symbolic links
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+        checksum_algorithm: sha256
+        get_mime: false
+        get_attributes: false
+      loop: "{{ drift_paths }}"
+      register: drift_files
+      no_log: true
+
+    - name: Compare on the controller and keep the report private
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../../scripts/drift.py"
+          - "{{ drift_action | default('check') }}"
+          - "{{ inventory_hostname }}"
+        stdin: "{{ dict(drift_paths | zip(drift_files.results | map(attribute='stat'))) | to_json }}"
+        chdir: "{{ playbook_dir }}/../.."
+      delegate_to: localhost
+      become: false
+      register: drift_report
+      changed_when: drift_action | default('check') == 'baseline'
+      failed_when: drift_report.rc not in [0, 2]
+
+    - name: Report configuration changes
+      ansible.builtin.assert:
+        that: drift_report.rc == 0
+        success_msg: "{{ drift_report.stdout }}"
+        fail_msg: "{{ drift_report.stdout }}"

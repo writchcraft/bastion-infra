@@ -6,6 +6,20 @@ I built Bastion so I could start with a fresh Ubuntu server and repeat the same 
 
 The part I cared about most was keeping access to the server while changing how people sign in. **If I change the SSH port before the firewall allows it, I can lock myself out.**
 
+## What changed since the last deployment?
+
+I added a read-only check for configuration changes. If someone edits a file by hand or loosens its permissions, I want to see exactly which settings need attention before I decide whether to redeploy.
+
+![Example drift report showing Docker permissions and journal configuration changes](docs/screenshots/drift.png)
+
+I used sample file metadata for this example. The Docker file changed permissions and the journal settings changed content. The [Ansible playbook](ansible/playbooks/drift.yml) reads SHA-256 fingerprints, permissions and numeric owner and group IDs. The [Python comparison](scripts/drift.py) runs on the control machine and keeps file contents out of the report.
+
+1. After deploying and reviewing a known-good server, run `make drift-baseline ENV=development` once.
+2. Run `make drift ENV=development` whenever you want to compare the server with that baseline. A difference fails the check and produces `reports/drift/<host>.html`.
+3. Investigate unexpected changes. After an intentional change, archive the old `<host>.baseline.json` outside the report folder and approve a new baseline. The command refuses to overwrite an existing baseline.
+
+Use distinct inventory hostnames across environments. Keep baseline files private and protected from edits. By default the check covers five paths for SSH, journald, automatic updates, Fail2ban and Docker. Override `drift_paths` in the inventory to adjust the list. An optional file absent at approval is recorded as absent. The check flags a change in file type or scope but doesn't inspect runtime settings or repair anything automatically.
+
 ## Can I get the database back?
 
 I wanted to check whether I could actually use a backup. I wrote a [Python recovery test](scripts/recovery.py) that starts a temporary PostgreSQL server, restores a backup into a new database and compares the restored row counts with the numbers I expected. It shuts the server down and removes the temporary data after the test.
