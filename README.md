@@ -134,7 +134,7 @@ SSH is how I sign in to a server remotely. I used **Ansible** to turn the setup 
 
 I wrote a [verification playbook](ansible/playbooks/verify.yml) to check the running server. For example, it looks for ports that are accessible from outside when they should be private. It saves the results in a Markdown report.
 
-I also used **GitHub Actions** to run the setup twice on the same Ubuntu machine. The [recorded CI run](https://github.com/writchcraft/ServerKit-Infra/actions/runs/50320625097) passed and the second run reported **`changed=0`**. Ansible found nothing left to change. That's what *idempotent* means here.
+I also used **GitHub Actions** to run the setup twice on the same Ubuntu machine. The [recorded CI run](https://github.com/writchcraft/ServerKit-Infra/actions/runs/53203299200) passed and the second run reported **`changed=0`**. Ansible found nothing left to change. That's what *idempotent* means here.
 
 The GitHub runner already includes Docker and PostgreSQL. The [Multipass walkthrough](docs/demo.md) explains how to repeat the test on a fresh virtual machine. I haven't included results from that separate test.
 
