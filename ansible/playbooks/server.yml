@@ -20,6 +20,22 @@
       ansible.builtin.import_tasks: tasks/preflight.yml
       tags: [always]
 
+    # The apt module's lock_timeout only covers the package cache. The apt-get
+    # command it runs fails at once if unattended-upgrades holds the dpkg lock,
+    # unless apt itself is told to wait. Tagged always so that runs limited to
+    # one role are covered too.
+    - name: Make apt wait for a running package upgrade
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/51serverkit-lock-timeout
+        content: |
+          // Managed by Ansible (ServerKit-Infra): wait for the dpkg lock, in seconds.
+          DPkg::Lock::Timeout "1800";
+        owner: root
+        group: root
+        mode: "0644"
+        validate: apt-config -c %s dump
+      tags: [always]
+
   roles:
     - role: common
       tags: [common]
@@ -42,6 +58,15 @@
       when: enable_monitoring | default(false) | bool
 
   post_tasks:
+    # Last, because an overdue timer starts upgrading as soon as it is enabled.
+    - name: Enable the apt upgrade timer
+      ansible.builtin.systemd_service:
+        name: apt-daily-upgrade.timer
+        enabled: true
+        state: started
+      when: security_unattended_upgrades | default(true) | bool
+      tags: [security]
+
     - name: Summarise the deployment
       ansible.builtin.debug:
         msg:

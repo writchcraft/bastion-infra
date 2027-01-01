@@ -1,9 +1,8 @@
 ---
 # --- Automatic security updates ------------------------------------------------------
-# Every apt task in this repository sets lock_timeout: installing a package can
-# start apt-daily/unattended-upgrades, which holds the dpkg lock for a while and
-# would otherwise fail the next apt task (seen in CI on fail2ban).
-
+# The upgrade timer is started at the end of server.yml, not here: starting it can
+# run unattended-upgrades at once, which holds the dpkg lock for many minutes and
+# would block the package installs in later roles.
 
 - name: Configure unattended security upgrades
   when: security_unattended_upgrades | bool
@@ -31,12 +30,6 @@
         group: root
         mode: "0644"
         validate: apt-config -c %s dump
-
-    - name: Enable the apt upgrade timer
-      ansible.builtin.systemd_service:
-        name: apt-daily-upgrade.timer
-        enabled: true
-        state: started
 
 # --- fail2ban -------------------------------------------------------------------------
 
