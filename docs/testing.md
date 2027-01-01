@@ -13,6 +13,7 @@ mistake, and none of them is there for decoration.
 | Behavioural | `verify.yml` | The server works: ports, services, auth, endpoints | after every deploy |
 | Idempotency | `scripts/idempotency-check.sh` | Tasks that change something on every run | CI, `make idempotency` |
 | Gate test | `scripts/test-idempotency-check.sh` | The idempotency gate passing when it should fail (changes, no recap, failed run) | CI `lint` job |
+| Apt lock | `scripts/test-apt-lock.sh` | A package install failing because automatic updates hold the dpkg lock | CI `converge` job |
 
 ## The CI converge job
 
@@ -22,9 +23,10 @@ kernel firewall and root access:
 
 1. generate an SSH key pair and a throw-away vault (`scripts/init-vault.sh ci`);
 2. `bootstrap.yml` with a **local** connection as the runner account, creating the `serverkit` admin;
-3. `server.yml` over **real SSH to 127.0.0.1** as `serverkit`, so the lockout guards, socket-activation switch, sshd reload and fresh-login confirmation all run for real;
-4. `verify.yml`, whose report is uploaded as a build artifact;
-5. `server.yml` again through `idempotency-check.sh`, which fails the build if any task reports `changed`.
+3. `test-apt-lock.sh`, which holds the real dpkg lock and checks that a package install waits for it;
+4. `server.yml` over **real SSH to 127.0.0.1** as `serverkit`, so the lockout guards, socket-activation switch, sshd reload and fresh-login confirmation all run for real;
+5. `verify.yml`, whose report is uploaded as a build artifact;
+6. `server.yml` again through `idempotency-check.sh`, which fails the build if any task reports `changed`.
 
 No production infrastructure or credentials are involved.
 

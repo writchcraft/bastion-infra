@@ -105,6 +105,12 @@ jobs:
         working-directory: ansible
         run: ansible-playbook -i inventories/ci playbooks/bootstrap.yml
 
+      # Applies only the tasks tagged always, which include the apt wait setting.
+      - name: Prove installs wait for a running package upgrade
+        run: |
+          (cd ansible && ansible-playbook -i inventories/ci playbooks/server.yml --tags always)
+          scripts/test-apt-lock.sh
+
       - name: Deploy (first run)
         working-directory: ansible
         run: ansible-playbook -i inventories/ci playbooks/server.yml
