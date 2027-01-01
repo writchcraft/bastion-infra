@@ -1,78 +1,25 @@
-# ServerKit-Infra | Setting up an Ubuntu server with Ansible
+<p align="center">
+  <img src="docs/assets/banner.png" alt="ServerKit-Infra: everything you need to set up your Ubuntu server" width="100%">
+</p>
 
-[![CI](https://github.com/writchcraft/ServerKit-Infra/actions/workflows/ci.yml/badge.svg)](https://github.com/writchcraft/ServerKit-Infra/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/writchcraft/ServerKit-Infra/actions/workflows/ci.yml"><img src="https://github.com/writchcraft/ServerKit-Infra/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/writchcraft/ServerKit-Infra/releases"><img src="https://img.shields.io/github/v/release/writchcraft/ServerKit-Infra?label=release&color=e95420" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/ubuntu-24.04_LTS-5e2750" alt="Ubuntu 24.04 LTS">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-5e2750" alt="MIT licence"></a>
+</p>
 
-I built ServerKit so I could start with a fresh Ubuntu server and repeat the same setup without working through a checklist by hand. It creates admin accounts, controls who can connect, installs security updates and can set up a database and monitoring.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/demo.md">Demo</a> ·
+  <a href="docs/configuration.md">Configuration</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="docs/security.md">Security</a>
+</p>
 
-The part I cared about most was keeping access to the server while changing how people sign in. **If I change the SSH port before the firewall allows it, I can lock myself out.**
+ServerKit is a set of **Ansible** playbooks that take a fresh Ubuntu server and set up everything around it: admin accounts, firewall, SSH, security updates, and optional Docker, PostgreSQL and monitoring. Run it again and nothing changes unless something has drifted.
 
-[Release v1.1.0](https://github.com/writchcraft/ServerKit-Infra/releases/tag/v1.1.0) · [Quick start](#quick-start) · [Deployment checks](#how-i-know-the-setup-worked)
-
-## How I check a server after deployment
-
-| Question | Command | What I look for |
-|---|---|---|
-| Are the services working? | `make verify` | The expected ports, settings and service responses in the verification report. |
-| Has anyone edited a managed file? | `make drift` | Differences from the baseline I approved for this host. |
-| Can I restore the data? | `make restore-test` | Matching table counts in a disposable database. The default run uses sample data. |
-| Will another deployment change anything? | `make idempotency` | A second deployment that reports `changed=0`. This command runs the playbook again and can apply changes. |
-
-## What changed since the last deployment?
-
-I added a read-only check for configuration changes. If someone edits a file by hand or loosens its permissions, I want to see exactly which settings need attention before I decide whether to redeploy.
-
-![Example drift report showing Docker permissions and journal configuration changes](docs/screenshots/drift.png)
-
-I used sample file metadata for this example. The Docker file changed permissions and the journal settings changed content. The [Ansible playbook](ansible/playbooks/drift.yml) reads SHA-256 fingerprints, permissions and numeric owner and group IDs. The [Python comparison](scripts/drift.py) runs on the control machine and keeps file contents out of the report.
-
-1. After deploying and reviewing a known-good server, run `make drift-baseline ENV=development` once.
-2. Run `make drift ENV=development` whenever you want to compare the server with that baseline. A difference fails the check and produces `reports/drift/<host>.html`.
-3. Investigate unexpected changes. After an intentional change, archive the old `<host>.baseline.json` outside the report folder and approve a new baseline. The command refuses to overwrite an existing baseline.
-
-Use distinct inventory hostnames across environments. Keep baseline files private and protected from edits. By default the check covers five paths for SSH, journald, automatic updates, Fail2ban and Docker. Override `drift_paths` in the inventory to adjust the list. An optional file absent at approval is recorded as absent. The check flags a change in file type or scope but doesn't inspect runtime settings or repair anything automatically.
-
-## Can I get the database back?
-
-I wanted to check whether I could actually use a backup. I wrote a [Python recovery test](scripts/recovery.py) that starts a temporary PostgreSQL server, restores a backup into a new database and compares the restored row counts with the numbers I expected. It shuts the server down and removes the temporary data after the test.
-
-![PostgreSQL recovery report showing matching counts for 100 accounts, 2,500 orders and 7,500 items](docs/screenshots/recovery.png)
-
-I ran this example with PostgreSQL 16.4 and three linked tables of sample data. I also [tested a damaged archive and incorrect counts](scripts/test_recovery.py) to make sure a failed check stops the run.
-
-### Try a recovery drill
-
-Use Python 3.10+ and a non-root account with PostgreSQL server and client tools on your PATH. On Ubuntu you can run `export PATH="$(pg_config --bindir):$PATH"` after installing PostgreSQL. Run these commands from the repository root.
-
-```bash
-make restore-test
-make recovery-report
-```
-
-The default run creates a sample backup with `pg_dump`. Open `reports/recovery.html` in a browser or use `reports/recovery.json` in automation. The same drill runs in GitHub Actions. On Windows, use `python scripts/recovery.py` directly.
-
-For a trusted custom-format dump from the [nightly backup job](ansible/roles/postgres/templates/serverkit-pg-backup.sh.j2), create a JSON file of expected counts from the same snapshot, such as `{"public.orders":2500}`. Use lowercase schema and table names. Run `make restore-test ARCHIVE=/path/to/orders.dump MANIFEST=/path/to/counts.json` on an isolated test machine. Only restore trusted dumps because they can execute SQL. Keep reports private if they contain operational table names.
-
-This checks the archive and counts for the listed tables. It skips ownership and permissions, and doesn't compare every value, recover cluster roles or test off-site storage.
-
-## How I handled remote access
-
-SSH is how I sign in to a server remotely. I used **Ansible** to turn the setup steps into a playbook, a list of instructions written in YAML. The order of those instructions matters.
-
-1. [Create the admin account](ansible/playbooks/bootstrap.yml) and check that its key works and it can run admin commands.
-2. [Update the firewall](ansible/roles/firewall) to allow the new port while keeping the old one available during the change.
-3. [Apply the SSH settings](ansible/roles/ssh) and try a fresh login from the machine running Ansible. If the change goes unconfirmed, a timer rolls it back after five minutes.
-
-![Annotated excerpt from server.yml showing the firewall before SSH and Docker before monitoring](docs/screenshots/playbook.png)
-
-*Walkthrough of the [Ansible playbook](ansible/playbooks/server.yml). Each role groups the tasks for one part of the server.*
-
-## How I know the setup worked
-
-I wrote a [verification playbook](ansible/playbooks/verify.yml) to check the running server. For example, it looks for ports that are accessible from outside when they should be private. It saves the results in a Markdown report.
-
-I also used **GitHub Actions** to run the setup twice on the same Ubuntu machine. The [recorded CI run](https://github.com/writchcraft/ServerKit-Infra/actions/runs/50320625097) passed and the second run reported **`changed=0`**. Ansible found nothing left to change. That's what *idempotent* means here.
-
-The GitHub runner already includes Docker and PostgreSQL. The [Multipass walkthrough](docs/demo.md) explains how to repeat the test on a fresh virtual machine. I haven't included results from that separate test.
+The part I cared about most was keeping access to the server while changing how people sign in. **If I change the SSH port before the firewall allows it, I can lock myself out.** ServerKit opens the new port first, proves a fresh login works, and rolls back on its own if it doesn't.
 
 ## What ServerKit configures
 
@@ -124,6 +71,72 @@ make idempotency   # second run must report changed=0
 
 Every `make` target is a thin wrapper that prints the `ansible-playbook`
 command it runs. `make help` lists them.
+
+## Check a server after deployment
+
+| Question | Command | What I look for |
+|---|---|---|
+| Are the services working? | `make verify` | The expected ports, settings and service responses in the verification report. |
+| Has anyone edited a managed file? | `make drift` | Differences from the baseline I approved for this host. |
+| Can I restore the data? | `make restore-test` | Matching table counts in a disposable database. The default run uses sample data. |
+| Will another deployment change anything? | `make idempotency` | A second deployment that reports `changed=0`. This command runs the playbook again and can apply changes. |
+
+### What changed since the last deployment?
+
+I added a read-only check for configuration changes. If someone edits a file by hand or loosens its permissions, I want to see exactly which settings need attention before I decide whether to redeploy.
+
+![Example drift report showing Docker permissions and journal configuration changes](docs/screenshots/drift.png)
+
+I used sample file metadata for this example. The Docker file changed permissions and the journal settings changed content. The [Ansible playbook](ansible/playbooks/drift.yml) reads SHA-256 fingerprints, permissions and numeric owner and group IDs. The [Python comparison](scripts/drift.py) runs on the control machine and keeps file contents out of the report.
+
+1. After deploying and reviewing a known-good server, run `make drift-baseline ENV=development` once.
+2. Run `make drift ENV=development` whenever you want to compare the server with that baseline. A difference fails the check and produces `reports/drift/<host>.html`.
+3. Investigate unexpected changes. After an intentional change, archive the old `<host>.baseline.json` outside the report folder and approve a new baseline. The command refuses to overwrite an existing baseline.
+
+Use distinct inventory hostnames across environments. Keep baseline files private and protected from edits. By default the check covers five paths for SSH, journald, automatic updates, Fail2ban and Docker. Override `drift_paths` in the inventory to adjust the list. An optional file absent at approval is recorded as absent. The check flags a change in file type or scope but doesn't inspect runtime settings or repair anything automatically.
+
+### Can I get the database back?
+
+I wanted to check whether I could actually use a backup. I wrote a [Python recovery test](scripts/recovery.py) that starts a temporary PostgreSQL server, restores a backup into a new database and compares the restored row counts with the numbers I expected. It shuts the server down and removes the temporary data after the test.
+
+![PostgreSQL recovery report showing matching counts for 100 accounts, 2,500 orders and 7,500 items](docs/screenshots/recovery.png)
+
+I ran this example with PostgreSQL 18.4 and three linked tables of sample data. I also [tested a damaged archive and incorrect counts](scripts/test_recovery.py) to make sure a failed check stops the run.
+
+#### Try a recovery drill
+
+Use Python 3.10+ and a non-root account with PostgreSQL server and client tools on your PATH. On Ubuntu you can run `export PATH="$(pg_config --bindir):$PATH"` after installing PostgreSQL. Run these commands from the repository root.
+
+```bash
+make restore-test
+make recovery-report
+```
+
+The default run creates a sample backup with `pg_dump`. Open `reports/recovery.html` in a browser or use `reports/recovery.json` in automation. The same drill runs in GitHub Actions. On Windows, use `python scripts/recovery.py` directly.
+
+For a trusted custom-format dump from the [nightly backup job](ansible/roles/postgres/templates/serverkit-pg-backup.sh.j2), create a JSON file of expected counts from the same snapshot, such as `{"public.orders":2500}`. Use lowercase schema and table names. Run `make restore-test ARCHIVE=/path/to/orders.dump MANIFEST=/path/to/counts.json` on an isolated test machine. Only restore trusted dumps because they can execute SQL. Keep reports private if they contain operational table names.
+
+This checks the archive and counts for the listed tables. It skips ownership and permissions, and doesn't compare every value, recover cluster roles or test off-site storage.
+
+## How I handled remote access
+
+SSH is how I sign in to a server remotely. I used **Ansible** to turn the setup steps into a playbook, a list of instructions written in YAML. The order of those instructions matters.
+
+1. [Create the admin account](ansible/playbooks/bootstrap.yml) and check that its key works and it can run admin commands.
+2. [Update the firewall](ansible/roles/firewall) to allow the new port while keeping the old one available during the change.
+3. [Apply the SSH settings](ansible/roles/ssh) and try a fresh login from the machine running Ansible. If the change goes unconfirmed, a timer rolls it back after five minutes.
+
+![Annotated excerpt from server.yml showing the firewall before SSH and Docker before monitoring](docs/screenshots/playbook.png)
+
+*Walkthrough of the [Ansible playbook](ansible/playbooks/server.yml). Each role groups the tasks for one part of the server.*
+
+## How I know the setup worked
+
+I wrote a [verification playbook](ansible/playbooks/verify.yml) to check the running server. For example, it looks for ports that are accessible from outside when they should be private. It saves the results in a Markdown report.
+
+I also used **GitHub Actions** to run the setup twice on the same Ubuntu machine. The [recorded CI run](https://github.com/writchcraft/ServerKit-Infra/actions/runs/50320625097) passed and the second run reported **`changed=0`**. Ansible found nothing left to change. That's what *idempotent* means here.
+
+The GitHub runner already includes Docker and PostgreSQL. The [Multipass walkthrough](docs/demo.md) explains how to repeat the test on a fresh virtual machine. I haven't included results from that separate test.
 
 <details>
 <summary>Architecture, ports and deployment steps</summary>
@@ -248,6 +261,7 @@ ServerKit-Infra/
 ├── scripts/
 │   ├── drift.py                  compare file metadata with the approved baseline
 │   ├── recovery.py               restore a dump and check row counts
+│   ├── report_page.py            shared layout for the HTML reports
 │   ├── dev-vm.sh                 create/destroy a local Ubuntu VM
 │   ├── init-vault.sh             generate an encrypted vault with random secrets
 │   └── idempotency-check.sh      fail if a rerun changes anything
