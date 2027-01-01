@@ -1,12 +1,13 @@
 """Compare Ansible stat results against an explicitly approved, per-host baseline."""
 
 import argparse
-from html import escape
 import json
 import os
 from pathlib import Path
 import re
 import sys
+
+from report_page import page
 
 
 def snapshot(records):
@@ -68,23 +69,20 @@ def review(action, host, records, folder=Path("reports/drift")):
         )
     results = compare(json.loads(baseline.read_text(encoding="utf8")), current)
     count = sum(status != "Unchanged" for status in results.values())
-    rows = "".join(
-        f'<tr><td>{escape(path)}</td><td class="{("ok" if status == "Unchanged" else "warn")}">{escape(status)}</td></tr>'
-        for path, status in results.items()
-    )
     report = folder / (host + ".html")
     report.write_text(
-        f"""<!doctype html><meta charset="utf-8"><title>Configuration drift</title>
-    <style>body{{background:#0d1824;color:#eef4fa;font:19px system-ui;margin:5% 7%}}
-    header,.ok{{color:#77dec8}}header{{letter-spacing:3px;font-size:16px}}
-    h1{{font-size:40px;margin:15px 0}}p,th{{color:#aec1d5;font-weight:400}}
-    table{{width:100%;border-collapse:collapse;margin-top:26px;text-align:left}}
-    td,th{{padding:15px;border-bottom:1px solid #2c4054}}td:first-child{{font:18px monospace}}
-    .warn{{color:#ffcb83}}td:last-child,th:last-child{{text-align:right}}</style>
-    <header>SERVERKIT / CONFIGURATION DRIFT</header><h1>{host}</h1>
-    <p>{count} changed · {len(results)} paths compared with the approved baseline</p>
-    <table><tr><th>Managed path</th><th>Difference</th></tr>{rows}</table>
-    <p>Read-only check · No server settings were changed.</p>""",
+        page(
+            title=host,
+            summary="Configuration compared with the baseline approved for this host.",
+            result=f"{count} of {len(results)} paths changed" if count else "No changes",
+            passed=not count,
+            columns=["Managed path", "Difference"],
+            rows=[
+                ((path, status[0].upper() + status[1:]), status == "Unchanged")
+                for path, status in results.items()
+            ],
+            note="This check only reads the server. No settings were changed.",
+        ),
         encoding="utf8",
     )
     print(f"{count} changed. Report: {report}")

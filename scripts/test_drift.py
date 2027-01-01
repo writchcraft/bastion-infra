@@ -3,6 +3,7 @@ import tempfile
 import unittest
 
 from drift import review
+from report_page import page
 
 
 class DriftTest(unittest.TestCase):
@@ -30,6 +31,13 @@ class DriftTest(unittest.TestCase):
             ]:
                 self.assertEqual(run("check", row | delta), 2)
             self.assertEqual(run("check", row), 0)
+            self.assertIn("No changes", (folder / "demo.html").read_text("utf8"))
+
+    def test_report_escapes_values(self):
+        html = page("<b>", "s", "r", False, ["A", "B", "C"], [(("<i>", 1234, "&"), False)], "n")
+        self.assertNotIn("<b>", html)
+        self.assertNotIn("<i>", html)
+        self.assertIn('<td class="number">1,234</td><td>&amp;</td>', html)
 
 
 if __name__ == "__main__":

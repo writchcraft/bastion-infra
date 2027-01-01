@@ -3,7 +3,6 @@
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from html import escape
 import json
 import os
 from pathlib import Path
@@ -13,6 +12,8 @@ import socket
 import subprocess
 import tempfile
 import time
+
+from report_page import page
 
 
 @contextmanager
@@ -158,25 +159,29 @@ def publish(report):
     out = Path("reports")
     out.mkdir(exist_ok=True)
     (out / "recovery.json").write_text(json.dumps(report, indent=2), encoding="utf8")
-    rows = "".join(
-        f"<tr><td>{escape(row['table'])}</td><td>{row['expected']:,}</td>"
-        f"<td>{row['actual']:,}</td><td>{'Match' if row['passed'] else 'Mismatch'}</td></tr>"
-        for row in report["checks"]
+    html = page(
+        title="PostgreSQL recovery test",
+        summary=f"{report['source']}, {report['utc']}. {report.get('bytes', 0):,} bytes "
+        f"restored in {report.get('restore_ms', '—')} ms.",
+        result="Recovery passed" if report["passed"] else "Recovery failed",
+        passed=report["passed"],
+        columns=["Table", "Expected rows", "Restored rows", "Check"],
+        rows=[
+            (
+                (
+                    row["table"],
+                    row["expected"],
+                    row["actual"],
+                    "Match" if row["passed"] else "Mismatch",
+                ),
+                row["passed"],
+            )
+            for row in report["checks"]
+        ],
+        note=report.get(
+            "error", "Row counts were checked in a temporary PostgreSQL cluster."
+        ),
     )
-    colour = "#65e4c4" if report["passed"] else "#ff988e"
-    html = f"""<!doctype html><meta charset="utf-8"><title>ServerKit recovery</title>
-    <style>body{{background:#0c1521;color:#edf4ff;font:20px system-ui;margin:6% 9%}}
-    header,strong{{color:{colour}}}header{{letter-spacing:3px;font-size:16px}}
-    h1{{font-size:44px;margin:16px 0}}p,th{{color:#a4b8cc;font-weight:400}}
-    table{{width:100%;border-collapse:collapse;margin-top:34px;text-align:right}}
-    td,th{{padding:17px;border-bottom:1px solid #284055}}td:first-child,th:first-child{{text-align:left}}
-    td:first-child{{font-family:monospace}}td:last-child{{color:{colour}}}</style>
-    <header>SERVERKIT / POSTGRESQL &nbsp; · &nbsp; {report["source"]}</header>
-    <h1>Recovery test <strong>{"passed" if report["passed"] else "failed"}</strong></h1>
-    <p>{report["utc"]} &nbsp; · &nbsp; {report.get("bytes", 0):,} bytes &nbsp; · &nbsp;
-    Restore time {report.get("restore_ms", "—")} ms</p>
-    <table><tr><th>Table</th><th>Expected rows</th><th>Restored rows</th><th>Check</th></tr>{rows}</table>
-    <p>{escape(report.get("error", "Verified table counts in a disposable PostgreSQL cluster."))}</p>"""
     (out / "recovery.html").write_text(html, encoding="utf8")
 
 
@@ -189,7 +194,7 @@ def main():
         parser.error("--archive and --manifest must be used together")
     report = dict(
         utc=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        source="CUSTOM ARCHIVE" if args.archive else "SAMPLE DATA",
+        source="Custom archive" if args.archive else "Sample data",
         passed=False,
         checks=[],
     )
